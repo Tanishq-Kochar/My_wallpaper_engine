@@ -1,0 +1,8 @@
+# Built Lively import archive (rebuilt via .\package.ps1)
+*.zip
+
+# OS & editor clutter
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/

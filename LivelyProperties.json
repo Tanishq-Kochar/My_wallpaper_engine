@@ -1,0 +1,58 @@
+{
+  "preset": {
+    "type": "dropdown",
+    "value": 0,
+    "text": "Visual Preset",
+    "items": [
+      "Midnight Aurora",
+      "Obsidian Topographic",
+      "Rainy Studio Glass"
+    ]
+  },
+  "accentColor": {
+    "type": "color",
+    "text": "Accent Color",
+    "value": "#4fd1c5"
+  },
+  "targetFps": {
+    "type": "dropdown",
+    "value": 0,
+    "text": "Target FPS",
+    "items": [
+      "30 FPS",
+      "45 FPS",
+      "60 FPS"
+    ]
+  },
+  "renderScale": {
+    "type": "slider",
+    "min": 50,
+    "max": 100,
+    "step": 5,
+    "value": 75,
+    "text": "Render Scale (%)"
+  },
+  "audioEnabled": {
+    "type": "checkbox",
+    "value": true,
+    "text": "Audio Reactivity"
+  },
+  "audioSensitivity": {
+    "type": "slider",
+    "min": 0,
+    "max": 200,
+    "step": 5,
+    "value": 100,
+    "text": "Audio Sensitivity (%)"
+  },
+  "cursorEnabled": {
+    "type": "checkbox",
+    "value": true,
+    "text": "Cursor Interaction"
+  },
+  "showClock": {
+    "type": "checkbox",
+    "value": false,
+    "text": "Minimal Corner Clock"
+  }
+}

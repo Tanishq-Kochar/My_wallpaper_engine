@@ -1,0 +1,14 @@
+{
+  "AppVersion": "2.1.0.0",
+  "Title": "Obsidian Drift",
+  "Thumbnail": "preview.png",
+  "Preview": "preview.png",
+  "Desc": "Lightweight, MX330-optimized interactive WebGL2 live wallpaper featuring three minimalist dark-mode presets (Midnight Aurora, Obsidian Topographic, Rainy Studio Glass) and smooth low-frequency audio reactivity.",
+  "Author": "Obsidian Drift",
+  "License": "MIT",
+  "Contact": "",
+  "Type": 1,
+  "FileName": "index.html",
+  "Arguments": "--audio",
+  "IsAbsolutePath": false
+}
