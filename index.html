@@ -135,15 +135,45 @@
 
         <hr class="drawer-divider">
 
-        <!-- Test Mode Only: Simulate Audio Pulse -->
-        <div class="control-group">
-          <label class="toggle-row" for="ctrl-sim-audio">
-            <span class="control-label">Simulate Audio Pulse</span>
-            <input id="ctrl-sim-audio" class="switch-input" type="checkbox">
-          </label>
-          <div class="audio-meter" aria-hidden="true">
+        <!-- Test Mode Only: Chrome Audio Tester (Pulse / Local File / Tab Audio / Mic) -->
+        <div class="control-group audio-test-card">
+          <div class="control-row">
+            <span class="control-label">Chrome Audio Test</span>
+            <span id="audio-source-badge" class="source-badge">Off</span>
+          </div>
+
+          <div class="segmented segmented-5" role="group" aria-label="Chrome audio test source">
+            <button type="button" class="seg-btn audio-src-btn is-active" data-audio-src="off" title="Disable test audio">Off</button>
+            <button type="button" class="seg-btn audio-src-btn" data-audio-src="pulse" title="Synthetic low-frequency bass pulse">Pulse</button>
+            <button type="button" class="seg-btn audio-src-btn" data-audio-src="file" title="Play a local MP3/WAV/OGG file through Web Audio FFT">File</button>
+            <button type="button" class="seg-btn audio-src-btn" data-audio-src="tab" title="Capture live Chrome tab or system audio (requires localhost)">Tab</button>
+            <button type="button" class="seg-btn audio-src-btn" data-audio-src="mic" title="Capture live microphone or Stereo Mix (requires localhost)">Mic</button>
+          </div>
+
+          <!-- Pulse audible synth sub-control -->
+          <div id="audio-pulse-controls" class="audio-subpanel" hidden>
+            <label class="toggle-row toggle-compact" for="ctrl-pulse-audible">
+              <span class="sub-label">Audible Web Audio Bass Beat</span>
+              <input id="ctrl-pulse-audible" class="switch-input switch-sm" type="checkbox">
+            </label>
+          </div>
+
+          <!-- Local Audio File sub-control -->
+          <div id="audio-file-controls" class="audio-subpanel" hidden>
+            <input id="ctrl-audio-file" type="file" accept="audio/*" hidden>
+            <div class="file-controls-row">
+              <button id="btn-pick-audio" class="mini-btn" type="button">Choose Track…</button>
+              <button id="btn-play-audio" class="mini-btn mini-btn-icon" type="button" disabled title="Play / Pause">Play</button>
+            </div>
+            <div id="audio-file-name" class="audio-hint">No file selected (.mp3, .wav, .ogg, .m4a)</div>
+          </div>
+
+          <!-- Live 17-bin low-frequency spectrum (bins 0-16 fed to livelyAudioListener) -->
+          <div id="audio-spectrum" class="audio-spectrum" aria-hidden="true" title="Live low-frequency bins 0–16"></div>
+          <div class="audio-meter" aria-hidden="true" title="Smoothed damped audio reactivity level">
             <div id="audio-meter-fill" class="audio-meter-fill"></div>
           </div>
+          <div id="audio-status-msg" class="audio-hint" hidden></div>
         </div>
 
         <!-- Benchmark Readout -->

@@ -24,7 +24,8 @@
     audioSensitivity: 1.0,    // 0.00 .. 2.00 (slider 0..200%)
     cursorEnabled: true,
     showClock: false,
-    simulateAudio: false
+    audioSource: 'off',       // 'off' | 'pulse' | 'file' | 'tab' | 'mic'
+    pulseAudible: false
   };
 
   // Runtime engine state
@@ -53,6 +54,23 @@
   let smoothedAudio = 0;
   let lastAudioPacketTime = 0;
   const simAudioBins = new Float32Array(128);
+  const latestLowBins = new Float32Array(AUDIO_LOW_BINS_MAX_INDEX + 1);
+  const displayLowBins = new Float32Array(AUDIO_LOW_BINS_MAX_INDEX + 1);
+
+  // Lazy Chrome Web Audio API test harness (instantiated only in Chrome standalone mode)
+  let audioCtx = null;
+  let analyserNode = null;
+  let fftByteBins = null;
+  let fftNormBins = null;
+  let activeMediaStream = null;
+  let mediaStreamSource = null;
+  let localAudioEl = null;
+  let localAudioSource = null;
+  let localAudioObjectUrl = null;
+  let audiblePulseTimer = null;
+  let audiblePulseStep = 0;
+  let specBarNodes = [];
+  let demoCursorMode = false;
 
   // Cursor interaction, Aurora trail, and Rainy Glass ripples
   const cursorTarget = { x: 0.5, y: 0.5 };
@@ -112,8 +130,18 @@
     valAudioSens: document.getElementById('val-audio-sens'),
     ctrlCursor: document.getElementById('ctrl-cursor'),
     ctrlClock: document.getElementById('ctrl-clock'),
-    ctrlSimAudio: document.getElementById('ctrl-sim-audio'),
+    audioSourceBadge: document.getElementById('audio-source-badge'),
+    audioSrcButtons: Array.from(document.querySelectorAll('.audio-src-btn')),
+    audioPulseControls: document.getElementById('audio-pulse-controls'),
+    ctrlPulseAudible: document.getElementById('ctrl-pulse-audible'),
+    audioFileControls: document.getElementById('audio-file-controls'),
+    ctrlAudioFile: document.getElementById('ctrl-audio-file'),
+    btnPickAudio: document.getElementById('btn-pick-audio'),
+    btnPlayAudio: document.getElementById('btn-play-audio'),
+    audioFileName: document.getElementById('audio-file-name'),
+    audioSpectrum: document.getElementById('audio-spectrum'),
     audioMeterFill: document.getElementById('audio-meter-fill'),
+    audioStatusMsg: document.getElementById('audio-status-msg'),
     statFps: document.getElementById('stat-fps'),
     statRes: document.getElementById('stat-res'),
     statEngine: document.getElementById('stat-engine')
@@ -652,35 +680,422 @@
     nextRippleIndex = (nextRippleIndex + 1) % RIPPLE_COUNT;
   }
 
-  function updateSimulatedAudio(t) {
-    if (!state.simulateAudio) {
+  function ensureChromeAudioContext() {
+    if (!audioCtx) {
+      const AudioContextCtor = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextCtor) {
+        return false;
+      }
+      audioCtx = new AudioContextCtor();
+      analyserNode = audioCtx.createAnalyser();
+      analyserNode.fftSize = 256; // Produces 128 bins matching Lively's audioArray length
+      analyserNode.smoothingTimeConstant = 0.65;
+      fftByteBins = new Uint8Array(analyserNode.frequencyBinCount);
+      fftNormBins = new Float32Array(analyserNode.frequencyBinCount);
+    }
+    if (audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(function () {});
+    }
+    return true;
+  }
+
+  function setAudioStatusMessage(text, isWarning) {
+    if (!dom.audioStatusMsg) {
       return;
     }
+    if (!text) {
+      dom.audioStatusMsg.textContent = '';
+      dom.audioStatusMsg.hidden = true;
+      dom.audioStatusMsg.classList.remove('is-warn');
+      return;
+    }
+    dom.audioStatusMsg.textContent = text;
+    dom.audioStatusMsg.hidden = false;
+    dom.audioStatusMsg.classList.toggle('is-warn', Boolean(isWarning));
+  }
+
+  function triggerAudiblePulseBeat() {
+    if (!audioCtx || !analyserNode || audioCtx.state !== 'running') {
+      return;
+    }
+    const now = audioCtx.currentTime;
+    const isAccentBeat = audiblePulseStep % 4 === 0;
+    audiblePulseStep++;
+
+    // Warm sub-bass kick routed into AnalyserNode + speakers at comfortable volume
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const filter = audioCtx.createBiquadFilter();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isAccentBeat ? 112 : 96, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.16);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(isAccentBeat ? 260 : 190, now);
+
+    const peak = isAccentBeat ? 0.24 : 0.16;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(analyserNode);
+    gain.connect(audioCtx.destination);
+
+    osc.start(now);
+    osc.stop(now + 0.38);
+  }
+
+  function startAudiblePulseLoop() {
+    stopAudiblePulseLoop();
+    if (!ensureChromeAudioContext()) {
+      setAudioStatusMessage('Web Audio API is unavailable in this browser.', true);
+      state.pulseAudible = false;
+      syncAudioTestUi();
+      return;
+    }
+    audiblePulseStep = 0;
+    triggerAudiblePulseBeat();
+    // ~104 BPM (576ms per beat)
+    audiblePulseTimer = window.setInterval(triggerAudiblePulseBeat, 576);
+  }
+
+  function stopAudiblePulseLoop() {
+    if (audiblePulseTimer) {
+      window.clearInterval(audiblePulseTimer);
+      audiblePulseTimer = null;
+    }
+  }
+
+  function stopMediaStreamCapture() {
+    if (mediaStreamSource) {
+      try {
+        mediaStreamSource.disconnect();
+      } catch (err) {}
+      mediaStreamSource = null;
+    }
+    if (activeMediaStream) {
+      activeMediaStream.getTracks().forEach(function (track) {
+        track.onended = null;
+        try {
+          track.stop();
+        } catch (err) {}
+      });
+      activeMediaStream = null;
+    }
+  }
+
+  function stopChromeAudioSources(keepLocalAudioFile) {
+    stopAudiblePulseLoop();
+    stopMediaStreamCapture();
+    if (localAudioEl && !localAudioEl.paused) {
+      localAudioEl.pause();
+    }
+    if (!keepLocalAudioFile && localAudioEl) {
+      if (dom.btnPlayAudio) {
+        dom.btnPlayAudio.textContent = 'Play';
+      }
+    }
+  }
+
+  function syncAudioTestUi() {
+    if (!standaloneEnabled) {
+      return;
+    }
+    const labels = {
+      off: 'Off',
+      pulse: state.pulseAudible ? 'Synth' : 'Pulse',
+      file: 'File',
+      tab: 'Tab Live',
+      mic: 'Mic Live'
+    };
+
+    if (dom.audioSourceBadge) {
+      dom.audioSourceBadge.textContent = labels[state.audioSource] || 'Off';
+      dom.audioSourceBadge.classList.toggle('is-live', state.audioSource !== 'off');
+    }
+
+    dom.audioSrcButtons.forEach(function (btn) {
+      btn.classList.toggle('is-active', btn.dataset.audioSrc === state.audioSource);
+    });
+
+    if (dom.audioPulseControls) {
+      dom.audioPulseControls.hidden = state.audioSource !== 'pulse';
+    }
+    if (dom.ctrlPulseAudible) {
+      dom.ctrlPulseAudible.checked = state.pulseAudible;
+    }
+    if (dom.audioFileControls) {
+      dom.audioFileControls.hidden = state.audioSource !== 'file';
+    }
+    if (dom.btnPlayAudio && localAudioEl) {
+      dom.btnPlayAudio.textContent = localAudioEl.paused ? 'Play' : 'Pause';
+    }
+  }
+
+  function ensureLocalAudioElement() {
+    if (localAudioEl) {
+      return true;
+    }
+    if (!ensureChromeAudioContext()) {
+      setAudioStatusMessage('Web Audio API is unavailable in this browser.', true);
+      return false;
+    }
+    localAudioEl = document.createElement('audio');
+    localAudioEl.loop = true;
+    localAudioEl.preload = 'auto';
+    localAudioSource = audioCtx.createMediaElementSource(localAudioEl);
+    localAudioSource.connect(analyserNode);
+    localAudioSource.connect(audioCtx.destination);
+
+    localAudioEl.addEventListener('play', syncAudioTestUi);
+    localAudioEl.addEventListener('pause', syncAudioTestUi);
+    localAudioEl.addEventListener('ended', syncAudioTestUi);
+    return true;
+  }
+
+  async function startLiveCapture(mode) {
+    if (!window.isSecureContext || !navigator.mediaDevices) {
+      setAudioStatusMessage(
+        'Tab/Mic capture needs localhost (run: python -m http.server 8080). Use File or Pulse on file://.',
+        true
+      );
+      state.audioSource = 'off';
+      syncAudioTestUi();
+      return;
+    }
+
+    if (!ensureChromeAudioContext()) {
+      setAudioStatusMessage('Web Audio API is unavailable in this browser.', true);
+      state.audioSource = 'off';
+      syncAudioTestUi();
+      return;
+    }
+
+    setAudioStatusMessage(
+      mode === 'tab'
+        ? 'Select a Chrome tab or screen and tick "Also share audio"...'
+        : 'Requesting microphone permission...',
+      false
+    );
+
+    try {
+      let stream;
+      if (mode === 'tab') {
+        if (!navigator.mediaDevices.getDisplayMedia) {
+          throw new Error('Display audio capture is not supported in this browser.');
+        }
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: false,
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false
+          }
+        });
+      }
+
+      const audioTracks = stream.getAudioTracks();
+      if (audioTracks.length === 0) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        setAudioStatusMessage(
+          'No audio track shared — tick "Also share tab/system audio" in Chrome\'s picker.',
+          true
+        );
+        state.audioSource = 'off';
+        syncAudioTestUi();
+        return;
+      }
+
+      activeMediaStream = stream;
+      mediaStreamSource = audioCtx.createMediaStreamSource(stream);
+      // Route ONLY to AnalyserNode (never to speakers) to prevent feedback/echo
+      mediaStreamSource.connect(analyserNode);
+
+      const handleEnded = function () {
+        if (state.audioSource === mode) {
+          setChromeAudioSource('off');
+          setAudioStatusMessage('Audio capture stopped.', false);
+        }
+      };
+      stream.getTracks().forEach(function (track) {
+        track.onended = handleEnded;
+      });
+
+      state.audioSource = mode;
+      setAudioStatusMessage(
+        mode === 'tab'
+          ? 'Listening to shared tab / system audio (bins 0–16).'
+          : 'Listening to live microphone input (bins 0–16).',
+        false
+      );
+      syncAudioTestUi();
+    } catch (err) {
+      stopMediaStreamCapture();
+      state.audioSource = 'off';
+      if (err && (err.name === 'NotAllowedError' || err.name === 'AbortError')) {
+        setAudioStatusMessage('Capture cancelled — pick another source anytime.', false);
+      } else {
+        setAudioStatusMessage(err && err.message ? err.message : 'Unable to capture audio.', true);
+      }
+      syncAudioTestUi();
+    }
+  }
+
+  function setChromeAudioSource(nextMode) {
+    stopChromeAudioSources(nextMode === 'file');
+    setAudioStatusMessage('', false);
+
+    if (nextMode !== 'off' && !state.audioEnabled) {
+      dispatchFromDrawer('audioEnabled', true);
+    }
+
+    if (nextMode === 'off') {
+      state.audioSource = 'off';
+      latestLowBins.fill(0);
+      syncAudioTestUi();
+      return;
+    }
+
+    if (nextMode === 'pulse') {
+      state.audioSource = 'pulse';
+      if (state.pulseAudible) {
+        startAudiblePulseLoop();
+      }
+      syncAudioTestUi();
+      return;
+    }
+
+    if (nextMode === 'file') {
+      state.audioSource = 'file';
+      syncAudioTestUi();
+      if (localAudioEl && localAudioEl.src) {
+        ensureChromeAudioContext();
+        localAudioEl.play().catch(function () {});
+      }
+      return;
+    }
+
+    if (nextMode === 'tab' || nextMode === 'mic') {
+      state.audioSource = nextMode;
+      syncAudioTestUi();
+      startLiveCapture(nextMode);
+    }
+  }
+
+  function handleAudioFileSelected(file) {
+    if (!file) {
+      return;
+    }
+    if (!ensureLocalAudioElement()) {
+      return;
+    }
+    if (localAudioObjectUrl) {
+      URL.revokeObjectURL(localAudioObjectUrl);
+      localAudioObjectUrl = null;
+    }
+    localAudioObjectUrl = URL.createObjectURL(file);
+    localAudioEl.src = localAudioObjectUrl;
+    if (dom.audioFileName) {
+      dom.audioFileName.textContent = file.name;
+    }
+    if (dom.btnPlayAudio) {
+      dom.btnPlayAudio.disabled = false;
+    }
+    setAudioStatusMessage('Playing through Web Audio FFT (128 bins → livelyAudioListener).', false);
+    ensureChromeAudioContext();
+    localAudioEl.play().catch(function (err) {
+      setAudioStatusMessage(err && err.message ? err.message : 'Click Play to start track.', true);
+    });
+    syncAudioTestUi();
+  }
+
+  function sampleWebAudioAnalyser() {
+    if (!analyserNode || !fftByteBins || !fftNormBins) {
+      return;
+    }
+    analyserNode.getByteFrequencyData(fftByteBins);
+    for (let i = 0; i < fftByteBins.length; i++) {
+      fftNormBins[i] = fftByteBins[i] / 255;
+    }
+    window.livelyAudioListener(fftNormBins);
+  }
+
+  function updateSimulatedAudio(t) {
     // Smooth musical bass cadence (~104 BPM) routed through livelyAudioListener
     const beatPhase = (t * 1.733) % 1.0;
-    const kick = Math.exp(-beatPhase * 5.8) * 0.72;
-    const subBreath = (0.5 + 0.5 * Math.sin(t * 0.95)) * 0.22;
-    const groove = Math.max(0, Math.sin(t * 3.466)) * 0.12;
-    const baseLevel = clamp(kick + subBreath + groove, 0, 0.96);
+    const kick = Math.exp(-beatPhase * 5.2) * 0.78;
+    const subBreath = (0.5 + 0.5 * Math.sin(t * 0.95)) * 0.24;
+    const groove = Math.max(0, Math.sin(t * 3.466)) * 0.16;
+    const baseLevel = clamp(kick + subBreath + groove, 0, 0.98);
 
     for (let i = 0; i <= AUDIO_LOW_BINS_MAX_INDEX; i++) {
-      const falloff = 1.0 - (i / (AUDIO_LOW_BINS_MAX_INDEX + 4)) * 0.45;
-      simAudioBins[i] = clamp(baseLevel * falloff, 0, 1);
+      const norm = i / AUDIO_LOW_BINS_MAX_INDEX;
+      const subPeak = Math.exp(-Math.pow((norm - 0.14) / 0.26, 2));
+      const midPunch = 0.62 * Math.exp(-Math.pow((norm - 0.52) / 0.28, 2));
+      const ripple = 0.62 + 0.38 * Math.sin(t * 3.4 + i * 0.72);
+      const shape = clamp(0.24 + (subPeak * 0.85 + midPunch * 0.55) * ripple, 0.12, 1.0);
+      simAudioBins[i] = clamp(baseLevel * shape, 0, 1);
     }
     window.livelyAudioListener(simAudioBins);
+  }
+
+  function updateAudioVisualizers(dt) {
+    if (!standaloneEnabled || !drawerOpen) {
+      return;
+    }
+    if (dom.audioMeterFill) {
+      dom.audioMeterFill.style.width = Math.round(smoothedAudio * 100) + '%';
+    }
+    if (specBarNodes.length > 0) {
+      const isQuiet = !state.audioEnabled || (performance.now() - lastAudioPacketTime > 450);
+      const attackAlpha = 1.0 - Math.exp(-dt / 0.055);
+      const releaseAlpha = 1.0 - Math.exp(-dt / 0.24);
+      for (let i = 0; i < specBarNodes.length; i++) {
+        const target = isQuiet ? 0 : clamp(Math.pow(latestLowBins[i], 0.85) * state.audioSensitivity, 0, 1);
+        const a = target > displayLowBins[i] ? attackAlpha : releaseAlpha;
+        displayLowBins[i] += (target - displayLowBins[i]) * a;
+        if (displayLowBins[i] < 0.002) displayLowBins[i] = 0;
+        const scaleY = 0.10 + displayLowBins[i] * 0.90;
+        specBarNodes[i].style.transform = `scaleY(${scaleY.toFixed(3)})`;
+      }
+    }
   }
 
   function updateSimulation(dt, now) {
     elapsedTime += dt;
 
-    // 1. Audio reactivity smoothing (exponential damping)
-    if (state.simulateAudio) {
-      updateSimulatedAudio(elapsedTime);
+    // 1. Chrome Audio Test source feed (all sources feed window.livelyAudioListener)
+    if (state.audioSource === 'pulse') {
+      if (state.pulseAudible) {
+        sampleWebAudioAnalyser();
+      } else {
+        updateSimulatedAudio(elapsedTime);
+      }
+    } else if (state.audioSource === 'file') {
+      if (localAudioEl && !localAudioEl.paused) {
+        sampleWebAudioAnalyser();
+      }
+    } else if (state.audioSource === 'tab' || state.audioSource === 'mic') {
+      if (activeMediaStream) {
+        sampleWebAudioAnalyser();
+      }
     }
 
     if (!state.audioEnabled) {
       rawAudioTarget = 0;
-    } else if (!state.simulateAudio && now - lastAudioPacketTime > 450) {
+    } else if (now - lastAudioPacketTime > 450) {
       // Gently decay back to 0 when system audio pauses
       rawAudioTarget *= Math.exp(-dt * 4.0);
       if (rawAudioTarget < 0.001) rawAudioTarget = 0;
@@ -692,12 +1107,10 @@
     smoothedAudio += (scaledTarget - smoothedAudio) * alpha;
     if (smoothedAudio < 0.0005) smoothedAudio = 0;
 
-    if (standaloneEnabled && drawerOpen && dom.audioMeterFill) {
-      dom.audioMeterFill.style.width = Math.round(smoothedAudio * 100) + '%';
-    }
+    updateAudioVisualizers(dt);
 
     // 2. Cursor smoothing & idle fade
-    const isRecentlyMoved = state.cursorEnabled && pointerInside && (now - lastPointerMoveTime < 3400);
+    const isRecentlyMoved = state.cursorEnabled && (demoCursorMode || (pointerInside && (now - lastPointerMoveTime < 3400)));
     const desiredActive = isRecentlyMoved ? 1.0 : 0.0;
     const activeTau = desiredActive > cursorActive ? 0.16 : 0.85;
     cursorActive += (desiredActive - cursorActive) * (1.0 - Math.exp(-dt / activeTau));
@@ -965,7 +1378,9 @@
     for (let i = 0; i <= endIndex; i++) {
       const v = Number(audioArray[i]);
       if (Number.isFinite(v)) {
-        sum += clamp(v, 0, 1);
+        const clamped = clamp(v, 0, 1);
+        latestLowBins[i] = clamped;
+        sum += clamped;
         count++;
       }
     }
@@ -1036,7 +1451,7 @@
 
     if (dom.ctrlCursor) dom.ctrlCursor.checked = state.cursorEnabled;
     if (dom.ctrlClock) dom.ctrlClock.checked = state.showClock;
-    if (dom.ctrlSimAudio) dom.ctrlSimAudio.checked = state.simulateAudio;
+    syncAudioTestUi();
   }
 
   function setDrawerOpen(open) {
@@ -1169,14 +1584,59 @@
       });
     }
 
-    if (dom.ctrlSimAudio) {
-      dom.ctrlSimAudio.addEventListener('change', function (e) {
-        state.simulateAudio = e.target.checked;
-        if (state.simulateAudio && !state.audioEnabled) {
-          dispatchFromDrawer('audioEnabled', true);
+    if (dom.audioSpectrum && specBarNodes.length === 0) {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i <= AUDIO_LOW_BINS_MAX_INDEX; i++) {
+        const bar = document.createElement('div');
+        bar.className = 'spec-bar';
+        frag.appendChild(bar);
+        specBarNodes.push(bar);
+      }
+      dom.audioSpectrum.appendChild(frag);
+    }
+
+    dom.audioSrcButtons.forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        setChromeAudioSource(btn.dataset.audioSrc);
+      });
+    });
+
+    if (dom.ctrlPulseAudible) {
+      dom.ctrlPulseAudible.addEventListener('change', function (e) {
+        state.pulseAudible = e.target.checked;
+        if (state.audioSource === 'pulse') {
+          if (state.pulseAudible) {
+            startAudiblePulseLoop();
+          } else {
+            stopAudiblePulseLoop();
+          }
         }
-        if (!state.simulateAudio && dom.audioMeterFill) {
-          dom.audioMeterFill.style.width = '0%';
+        syncAudioTestUi();
+      });
+    }
+
+    if (dom.btnPickAudio && dom.ctrlAudioFile) {
+      dom.btnPickAudio.addEventListener('click', function () {
+        dom.ctrlAudioFile.click();
+      });
+      dom.ctrlAudioFile.addEventListener('change', function (e) {
+        const file = e.target.files && e.target.files[0];
+        if (file) {
+          handleAudioFileSelected(file);
+        }
+      });
+    }
+
+    if (dom.btnPlayAudio) {
+      dom.btnPlayAudio.addEventListener('click', function () {
+        if (!localAudioEl || !localAudioEl.src) {
+          return;
+        }
+        ensureChromeAudioContext();
+        if (localAudioEl.paused) {
+          localAudioEl.play().catch(function () {});
+        } else {
+          localAudioEl.pause();
         }
       });
     }
@@ -1250,10 +1710,22 @@
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {
         stopLoop();
+        stopAudiblePulseLoop();
         syncClockVisibility();
       } else {
         syncClockVisibility();
+        if (state.audioSource === 'pulse' && state.pulseAudible) {
+          startAudiblePulseLoop();
+        }
         startLoop();
+      }
+    });
+
+    window.addEventListener('beforeunload', function () {
+      stopChromeAudioSources(false);
+      if (localAudioObjectUrl) {
+        URL.revokeObjectURL(localAudioObjectUrl);
+        localAudioObjectUrl = null;
       }
     });
 
@@ -1297,6 +1769,28 @@
       }
       if (urlParams.has('clock')) {
         applyProperty('showClock', urlParams.get('clock') === '1' || urlParams.get('clock') === 'true', true);
+      }
+      if (urlParams.get('audio') === 'pulse') {
+        state.audioSource = 'pulse';
+      }
+      if (urlParams.get('demoCursor') === '1') {
+        demoCursorMode = true;
+        pointerInside = true;
+        cursorTarget.x = 0.56;
+        cursorTarget.y = 0.48;
+        cursorSmooth.x = 0.56;
+        cursorSmooth.y = 0.48;
+        cursorActive = 0.95;
+        for (let i = 0; i < TRAIL_LENGTH; i++) {
+          trailPoints[i].x = 0.56 - i * 0.022;
+          trailPoints[i].y = 0.48 - Math.sin(i * 0.4) * 0.018;
+          trailPoints[i].intensity = Math.pow(0.82, i);
+        }
+        if (state.preset === 2) {
+          ripples[0] = { x: 0.46, y: 0.52, age: 0.34, strength: 0.95 };
+          ripples[1] = { x: 0.62, y: 0.42, age: 0.58, strength: 0.78 };
+          ripples[2] = { x: 0.32, y: 0.38, age: 0.72, strength: 0.55 };
+        }
       }
     } finally {
       isInternalPropertyUpdate = false;
