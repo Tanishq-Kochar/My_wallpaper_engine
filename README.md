@@ -8,22 +8,41 @@ A minimalist, zero-dependency, offline-first interactive live wallpaper for **Li
 
 ## Visual Presets
 
-All three dark-mode presets run inside a single lightweight WebGL2 fragment shader ([`shaders.js`](shaders.js)) with an automatic Canvas 2D fallback ([`app.js`](app.js)). Deep, desaturated backgrounds (`#07090f`–`#111827`) keep desktop icons sharp and legible with zero harsh strobing.
+All **six** dark-mode presets (3 minimalist + 3 anime-inspired) run inside a single lightweight WebGL2 fragment shader ([`shaders.js`](shaders.js)) with an automatic Canvas 2D fallback ([`app.js`](app.js)). Deep, desaturated backgrounds (`#07090f`–`#111827`) keep desktop icons sharp and legible with zero harsh strobing.
 
-### 1. Midnight Aurora
+### Minimalist Collection
+
+#### 1. Midnight Aurora
 Soft polar aurora curtains driven by low-octave rotated fBM (max 4 octaves, zero raymarching), a sparse twinkling starfield, and a faint cursor light trail.
 
 ![Midnight Aurora Preset](docs/images/preset-midnight-aurora.png)
 
-### 2. Obsidian Topographic
+#### 2. Obsidian Topographic
 Calm animated elevation contour lines anti-aliased via screen-space derivatives (`fwidth`) that stay razor-sharp at any render scale, subtly warping and illuminating near the cursor.
 
 ![Obsidian Topographic Preset](docs/images/preset-obsidian-topographic.png)
 
-### 3. Rainy Studio Glass
+#### 3. Rainy Studio Glass
 Dark ambient twilight studio bokeh with 3 procedural parallax layers of falling 2D rain streaks and soft concentric ripple pulses where the cursor moves or clicks.
 
 ![Rainy Studio Glass Preset](docs/images/preset-rainy-studio-glass.png)
+
+### Anime-Inspired Collection
+
+#### 4. Sakura Night Shrine
+Kyoto twilight indigo sky with a luminous veiled crescent moon, minimalist curved Torii gate & cedar mountain silhouettes, sanctuary mist glow, and 3 parallax layers of tumbling notched cherry blossom petals reacting gently to cursor breeze and bass audio.
+
+![Sakura Night Shrine Preset](docs/images/preset-sakura-shrine.png)
+
+#### 5. Shinkai Starfall
+Makoto Shinkai-inspired twilight dusk horizon with a radiant split diagonal anime comet (4-point lens flare, dual cyan & rose-violet vapor tails), periodic shooting stars, wispy dusk clouds, distant mountain ridge, and calm alpine lake reflection.
+
+![Shinkai Starfall Preset](docs/images/preset-shinkai-starfall.png)
+
+#### 6. Neo-Tokyo Rain
+Lo-fi midnight anime skyline with layered procedural megatowers, pulsing rooftop aviation beacons, lit apartment micro-windows, vertical glowing neon facade strips, dual-tone rainy mist, and slanted neon-tinted rain streaks.
+
+![Neo-Tokyo Rain Preset](docs/images/preset-neotokyo-rain.png)
 
 ---
 
@@ -59,7 +78,7 @@ Right-click **Obsidian Drift** in Lively and select **Customize** to adjust any 
 
 | Control | Key | Default | Description |
 | --- | --- | --- | --- |
-| **Visual Preset** | `preset` | `Midnight Aurora` | Switch live between Midnight Aurora, Obsidian Topographic, and Rainy Studio Glass |
+| **Visual Preset** | `preset` | `Midnight Aurora` | Switch live between all 6 scenes (3 Minimalist + 3 Anime-Inspired) |
 | **Accent Color** | `accentColor` | `#4fd1c5` | Tints aurora curtains, contour ridges, rain glints, and ripple rings |
 | **Target FPS** | `targetFps` | `30 FPS` | Choose `30`, `45`, or `60` FPS (`30 FPS` recommended for cool MX330 idle thermals) |
 | **Render Scale (%)** | `renderScale` | `75` | Backing canvas buffer scale (`50%`–`100%`), smoothly stretched to `100vw × 100vh` |
@@ -108,7 +127,7 @@ Chrome restricts `getDisplayMedia` (Tab/System Audio) and `getUserMedia` (Microp
 Append query flags to `index.html` for quick testing or demo recordings:
 
 - `index.html?renderer=2d` — Force the automatic **Canvas 2D fallback** renderer.
-- `index.html?preset=1` — Open directly on a specific preset (`0`, `1`, or `2`).
+- `index.html?preset=3` — Open directly on a specific preset (`0`–`2` Minimalist, `3`–`5` Anime-Inspired).
 - `index.html?preview=0` — Hide the standalone browser HUD for clean recordings.
 - `index.html?drawer=1&clock=1&audio=pulse` — Open with drawer, corner clock, and simulated pulse active.
 
@@ -125,7 +144,7 @@ Designed from the ground up for smooth frame pacing and quiet thermals on an **N
 - **VSync-Friendly Frame Limiter (`30` / `45` / `60` FPS)**: Defaults to `30 FPS` with a small VSync jitter tolerance (`1.8 ms`) so 60 Hz laptop panels stay locked cleanly on every 2nd refresh without stuttering down to 20 FPS.
 - **Minimal VRAM Context**: Requests WebGL2 with `alpha: false`, `antialias: false`, `depth: false`, `stencil: false`, `preserveDrawingBuffer: false`, and `powerPreference: "low-power"`, drawing a single fullscreen triangle via `gl_VertexID` (zero vertex buffers, zero textures).
 - **Low-Octave Shaders & Banding-Free Darks**: Hard ceiling of 4 fBM octaves, zero raymarching, coherent uniform preset branching, and Interleaved Gradient Noise (IGN) dithering to eliminate dark-mode color banding on 8-bit displays.
-- **Zero-Usage Pausing & Resilience**: Cancels `requestAnimationFrame` cleanly whenever `document.hidden` is `true`, recovers gracefully on `webglcontextlost` / `webglcontextrestored`, and automatically switches to the built-in 3-preset Canvas 2D renderer if WebGL2 fails.
+- **Zero-Usage Pausing & Resilience**: Cancels `requestAnimationFrame` cleanly whenever `document.hidden` is `true`, recovers gracefully on `webglcontextlost` / `webglcontextrestored`, and automatically switches to the built-in 6-preset Canvas 2D renderer if WebGL2 fails.
 
 ---
 
@@ -135,7 +154,7 @@ Designed from the ground up for smooth frame pacing and quiet thermals on an **N
 My_Wallpaper_Engine/
 ├── index.html              # Offline wallpaper shell & standalone Chrome test drawer
 ├── styles.css              # Dark frosted UI styles, corner clock & spectrum bars
-├── shaders.js              # Unified WebGL2 (GLSL ES 3.00) shader for all 3 presets
+├── shaders.js              # Unified WebGL2 (GLSL ES 3.00) shader for all 6 presets
 ├── app.js                  # Engine, FPS limiter, Lively hooks, 2D fallback & Chrome Web Audio tester
 ├── LivelyInfo.json         # Lively Wallpaper package manifest (Type 1 + --audio)
 ├── LivelyProperties.json   # Lively Customize panel schema

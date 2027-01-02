@@ -3,7 +3,7 @@
   'use strict';
 
   const FPS_OPTIONS = [30, 45, 60];
-  const PRESET_COUNT = 3;
+  const PRESET_COUNT = 6;
   const TRAIL_LENGTH = 8;
   const RIPPLE_COUNT = 6;
   const AUDIO_LOW_BINS_MAX_INDEX = 16; // Average bins 0..16 inclusive
@@ -95,9 +95,11 @@
   let lastRipplePos = { x: 0.5, y: 0.5 };
   let ambientRippleTimer = 1.6;
 
-  // 2D fallback deterministic particles (stars + rain streaks)
+  // 2D fallback deterministic particles (stars, rain streaks, sakura petals, skyline)
   const fallbackStars = [];
   const fallbackRain = [];
+  const fallbackPetals = [];
+  const fallbackSkyline = [];
 
   // Standalone browser preview drawer state
   let isInternalPropertyUpdate = false;
@@ -379,7 +381,7 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Automatic Canvas 2D Fallback Renderer (supports all 3 presets)
+  // Automatic Canvas 2D Fallback Renderer (supports all 6 presets)
   // ---------------------------------------------------------------------------
   function initFallbackAssets() {
     if (fallbackStars.length === 0) {
@@ -406,6 +408,37 @@
           speed: 0.28 + layer * 0.16 + rand() * 0.08,
           alpha: 0.12 + layer * 0.10 + rand() * 0.06,
           width: 0.8 + layer * 0.4
+        });
+      }
+    }
+
+    if (fallbackPetals.length === 0) {
+      const rand = seededRandom(77321);
+      for (let i = 0; i < 38; i++) {
+        fallbackPetals.push({
+          x: rand(),
+          y: rand(),
+          size: 3.5 + rand() * 4.5,
+          speedX: 0.025 + rand() * 0.04,
+          speedY: 0.032 + rand() * 0.045,
+          phase: rand() * Math.PI * 2,
+          spin: 0.8 + rand() * 1.6,
+          alpha: 0.35 + rand() * 0.45
+        });
+      }
+    }
+
+    if (fallbackSkyline.length === 0) {
+      const rand = seededRandom(55109);
+      const count = 18;
+      for (let i = 0; i < count; i++) {
+        fallbackSkyline.push({
+          x: i / count,
+          w: (1 / count) * (0.72 + rand() * 0.28),
+          h: 0.16 + rand() * 0.30,
+          hasNeon: rand() > 0.62,
+          magenta: rand() > 0.5,
+          seed: Math.floor(rand() * 1000)
         });
       }
     }
@@ -655,6 +688,273 @@
     }
   }
 
+  function drawFallbackSakuraShrine(ctx, w, h, t, dt) {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#07090f');
+    bg.addColorStop(0.55, '#0d1224');
+    bg.addColorStop(1, '#18162a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Stars
+    for (let i = 0; i < fallbackStars.length; i++) {
+      const s = fallbackStars[i];
+      const twinkle = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+      ctx.fillStyle = `rgba(218, 232, 250, ${(twinkle * 0.55).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(s.x * w, s.y * h * 0.82, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Crescent moon & halo (screen-composited glow avoids cutout seam)
+    const mx = w * 0.76;
+    const my = h * 0.28;
+    const mr = Math.min(w, h) * 0.075;
+    ctx.fillStyle = 'rgba(240, 244, 255, 0.92)';
+    ctx.beginPath();
+    ctx.arc(mx, my, mr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0a0f1e';
+    ctx.beginPath();
+    ctx.arc(mx + mr * 0.35, my - mr * 0.24, mr * 0.9, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const halo = ctx.createRadialGradient(mx, my, mr * 0.3, mx, my, mr * 4.2);
+    halo.addColorStop(0, `rgba(225, 218, 244, ${(0.22 * (1 + smoothedAudio * 0.3)).toFixed(3)})`);
+    halo.addColorStop(1, 'rgba(225, 218, 244, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(mx, my, mr * 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Sanctuary lantern glow behind Torii gate
+    const gx = w * 0.32;
+    const gy = h * 0.84;
+    const sanctuary = ctx.createRadialGradient(gx, gy - h * 0.11, 4, gx, gy - h * 0.11, Math.min(w, h) * 0.3);
+    sanctuary.addColorStop(0, `rgba(236, 152, 174, ${(0.20 + smoothedAudio * 0.12).toFixed(3)})`);
+    sanctuary.addColorStop(1, 'rgba(236, 152, 174, 0)');
+    ctx.fillStyle = sanctuary;
+    ctx.fillRect(0, 0, w, h);
+
+    // Distant mountain ridge
+    ctx.fillStyle = '#0a0d17';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let i = 0; i <= 32; i++) {
+      const nx = i / 32;
+      const y = h * (0.76 - 0.055 * Math.sin(nx * 4.2 + 0.9) - 0.02 * Math.cos(nx * 9.0));
+      ctx.lineTo(nx * w, y);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Minimalist Torii gate silhouette
+    const scale = Math.min(w, h);
+    ctx.fillStyle = '#06080f';
+    ctx.fillRect(gx - scale * 0.095, gy - scale * 0.27, scale * 0.020, scale * 0.29);
+    ctx.fillRect(gx + scale * 0.075, gy - scale * 0.27, scale * 0.020, scale * 0.29);
+    ctx.fillRect(gx - scale * 0.135, gy - scale * 0.22, scale * 0.270, scale * 0.017);
+    ctx.fillRect(gx - scale * 0.012, gy - scale * 0.265, scale * 0.024, scale * 0.045);
+    ctx.beginPath();
+    ctx.moveTo(gx - scale * 0.175, gy - scale * 0.295);
+    ctx.quadraticCurveTo(gx, gy - scale * 0.262, gx + scale * 0.175, gy - scale * 0.295);
+    ctx.lineTo(gx + scale * 0.165, gy - scale * 0.266);
+    ctx.quadraticCurveTo(gx, gy - scale * 0.242, gx - scale * 0.165, gy - scale * 0.266);
+    ctx.closePath();
+    ctx.fill();
+
+    // Foreground ridge
+    ctx.fillRect(0, h * 0.85, w, h * 0.16);
+
+    // Tumbling sakura petals
+    const petalRgb = [
+      0.95 * 0.6 + state.accentRgb[0] * 0.4,
+      0.66 * 0.6 + state.accentRgb[1] * 0.4,
+      0.79 * 0.6 + state.accentRgb[2] * 0.4
+    ];
+    for (let i = 0; i < fallbackPetals.length; i++) {
+      const p = fallbackPetals[i];
+      p.x += p.speedX * dt;
+      p.y += p.speedY * dt;
+      if (p.x > 1.05) p.x -= 1.1;
+      if (p.y > 1.05) p.y -= 1.1;
+
+      const px = p.x * w + Math.sin(t * 0.9 + p.phase) * 14;
+      const py = p.y * h;
+      const rx = p.size * (0.45 + 0.55 * Math.abs(Math.sin(t * p.spin + p.phase)));
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(t * p.spin * 0.7 + p.phase);
+      ctx.fillStyle = rgbCss(petalRgb, p.alpha * (0.8 + smoothedAudio * 0.2));
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, p.size * 0.62, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  function drawFallbackShinkaiStarfall(ctx, w, h, t) {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#06080f');
+    bg.addColorStop(0.42, '#0c152d');
+    bg.addColorStop(0.72, '#1c1b36');
+    bg.addColorStop(0.86, '#332035');
+    bg.addColorStop(1, '#07090f');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Stars
+    for (let i = 0; i < fallbackStars.length; i++) {
+      const s = fallbackStars[i];
+      const twinkle = 0.48 + 0.52 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+      ctx.fillStyle = `rgba(220, 236, 255, ${(twinkle * 0.68).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(s.x * w, s.y * h * 0.85, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Split diagonal anime comet
+    const cx = w * 0.60 + Math.sin(t * 0.08) * 18;
+    const cy = h * 0.33 - Math.sin(t * 0.08) * 8;
+    const tx = cx - w * 0.34;
+    const ty = cy - h * 0.22;
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    const tail1 = ctx.createLinearGradient(cx, cy, tx, ty);
+    tail1.addColorStop(0, rgbCss(state.accentRgb, 0.72 * (1 + smoothedAudio * 0.3)));
+    tail1.addColorStop(1, rgbCss(state.accentRgb, 0));
+    ctx.strokeStyle = tail1;
+    ctx.lineWidth = Math.max(3, Math.min(w, h) * 0.014);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(tx, ty);
+    ctx.stroke();
+
+    const tail2 = ctx.createLinearGradient(cx - 10, cy + 4, tx + 24, ty + 48);
+    tail2.addColorStop(0, 'rgba(218, 128, 192, 0.48)');
+    tail2.addColorStop(1, 'rgba(218, 128, 192, 0)');
+    ctx.strokeStyle = tail2;
+    ctx.lineWidth = Math.max(2, Math.min(w, h) * 0.009);
+    ctx.beginPath();
+    ctx.moveTo(cx - 10, cy + 4);
+    ctx.lineTo(tx + 24, ty + 48);
+    ctx.stroke();
+
+    const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.min(w, h) * 0.11);
+    core.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    core.addColorStop(0.25, rgbCss(state.accentRgb, 0.42));
+    core.addColorStop(1, rgbCss(state.accentRgb, 0));
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.min(w, h) * 0.11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Mountain ridge & dark lake strip
+    ctx.fillStyle = '#060810';
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let i = 0; i <= 32; i++) {
+      const nx = i / 32;
+      const y = h * (0.84 - 0.045 * Math.sin(nx * 5.2 + 0.6) - 0.022 * Math.cos(nx * 10.5));
+      ctx.lineTo(nx * w, y);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lake reflection shimmer
+    const lakeY = h * 0.89;
+    ctx.fillStyle = '#080c17';
+    ctx.fillRect(0, lakeY, w, h - lakeY);
+    const refl = ctx.createRadialGradient(cx, lakeY + (h - lakeY) * 0.4, 2, cx, lakeY + (h - lakeY) * 0.4, w * 0.16);
+    refl.addColorStop(0, rgbCss(state.accentRgb, 0.25));
+    refl.addColorStop(1, rgbCss(state.accentRgb, 0));
+    ctx.fillStyle = refl;
+    ctx.fillRect(0, lakeY, w, h - lakeY);
+  }
+
+  function drawFallbackNeoTokyoRain(ctx, w, h, t, dt) {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#07090f');
+    bg.addColorStop(0.55, '#0c1222');
+    bg.addColorStop(1, '#12182b');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Dual neon city mist
+    const mistL = ctx.createRadialGradient(w * 0.24, h * 0.72, 0, w * 0.24, h * 0.72, w * 0.38);
+    mistL.addColorStop(0, rgbCss(state.accentRgb, 0.15 * (1 + smoothedAudio * 0.3)));
+    mistL.addColorStop(1, rgbCss(state.accentRgb, 0));
+    ctx.fillStyle = mistL;
+    ctx.fillRect(0, 0, w, h);
+
+    const mistR = ctx.createRadialGradient(w * 0.78, h * 0.70, 0, w * 0.78, h * 0.70, w * 0.35);
+    mistR.addColorStop(0, `rgba(196, 78, 148, ${(0.13 * (1 + smoothedAudio * 0.3)).toFixed(3)})`);
+    mistR.addColorStop(1, 'rgba(196, 78, 148, 0)');
+    ctx.fillStyle = mistR;
+    ctx.fillRect(0, 0, w, h);
+
+    // Layered skyline buildings + glowing neon strips & micro-windows
+    for (let i = 0; i < fallbackSkyline.length; i++) {
+      const b = fallbackSkyline[i];
+      const bx = b.x * w;
+      const bw = b.w * w;
+      const bh = b.h * h;
+      const by = h - bh;
+
+      ctx.fillStyle = '#070a14';
+      ctx.fillRect(bx, by, bw, bh);
+
+      const neonCol = b.magenta ? [0.78, 0.32, 0.58] : state.accentRgb;
+      if (b.hasNeon) {
+        ctx.fillStyle = rgbCss(neonCol, 0.52 + smoothedAudio * 0.25);
+        ctx.fillRect(bx + bw * 0.18, by + bh * 0.14, Math.max(2, bw * 0.06), bh * 0.52);
+      }
+
+      const rand = seededRandom(b.seed + 13);
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 3; c++) {
+          if (rand() > 0.76) {
+            ctx.fillStyle = rand() > 0.65 ? rgbCss(neonCol, 0.45) : 'rgba(226, 202, 168, 0.45)';
+            ctx.fillRect(bx + bw * (0.28 + c * 0.22), by + bh * (0.14 + r * 0.10), Math.max(2, bw * 0.11), 2.5);
+          }
+        }
+      }
+    }
+
+    // Slanted neon-tinted rain streaks
+    ctx.lineCap = 'round';
+    const slantX = -0.12;
+    for (let i = 0; i < fallbackRain.length; i++) {
+      const drop = fallbackRain[i];
+      drop.y += drop.speed * 1.15 * dt;
+      drop.x += drop.speed * 1.15 * slantX * dt;
+      if (drop.y > 1.12) {
+        drop.y = -0.08;
+        drop.x = ((drop.x % 1) + 1) % 1;
+      }
+      if (drop.x < -0.05) drop.x += 1.1;
+
+      const x1 = drop.x * w;
+      const y1 = drop.y * h;
+      const x0 = x1 - slantX * drop.len * h;
+      const y0 = y1 - drop.len * h;
+      ctx.strokeStyle = rgbCss(state.accentRgb, drop.alpha * (0.9 + smoothedAudio * 0.25));
+      ctx.lineWidth = drop.width;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+    }
+  }
+
   function render2DFrame(dt) {
     if (!ctx2d) {
       return;
@@ -663,8 +963,14 @@
       drawFallbackAurora(ctx2d, bufferWidth, bufferHeight, elapsedTime);
     } else if (state.preset === 1) {
       drawFallbackTopographic(ctx2d, bufferWidth, bufferHeight, elapsedTime);
-    } else {
+    } else if (state.preset === 2) {
       drawFallbackRainyGlass(ctx2d, bufferWidth, bufferHeight, dt);
+    } else if (state.preset === 3) {
+      drawFallbackSakuraShrine(ctx2d, bufferWidth, bufferHeight, elapsedTime, dt);
+    } else if (state.preset === 4) {
+      drawFallbackShinkaiStarfall(ctx2d, bufferWidth, bufferHeight, elapsedTime);
+    } else {
+      drawFallbackNeoTokyoRain(ctx2d, bufferWidth, bufferHeight, elapsedTime, dt);
     }
   }
 
@@ -1277,7 +1583,10 @@
         if (Number.isNaN(idx) && typeof val === 'string') {
           const lower = val.toLowerCase();
           if (lower.includes('topo')) idx = 1;
-          else if (lower.includes('rain') || lower.includes('glass')) idx = 2;
+          else if (lower.includes('studio') || lower.includes('glass')) idx = 2;
+          else if (lower.includes('sakura') || lower.includes('shrine')) idx = 3;
+          else if (lower.includes('shinkai') || lower.includes('starfall') || lower.includes('comet')) idx = 4;
+          else if (lower.includes('tokyo') || lower.includes('neo') || lower.includes('cyber')) idx = 5;
           else idx = 0;
         }
         if (!Number.isNaN(idx)) {
